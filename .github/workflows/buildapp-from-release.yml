@@ -183,9 +183,14 @@ jobs:
             - name: Prepare Instagram IPA
               env:
                 Instagram_URL: ${{ inputs.decrypted_instagram_url }}
+                GH_TOKEN: ${{ github.token }}
               run: |
                 set -euo pipefail
-                wget "$Instagram_URL" --no-verbose -O packages/com.burbn.instagram.ipa
+                if [[ "$Instagram_URL" == github-asset:* ]]; then
+                  gh api -H "Accept: application/octet-stream" "repos/${GITHUB_REPOSITORY}/releases/assets/${Instagram_URL#github-asset:}" > packages/com.burbn.instagram.ipa
+                else
+                  wget "$Instagram_URL" --no-verbose -O packages/com.burbn.instagram.ipa
+                fi
 
                 # The IPA is user-supplied, so its version can differ from the deb's.
                 PLIST="$(unzip -Z1 packages/com.burbn.instagram.ipa 'Payload/*.app/Info.plist' 2>/dev/null | awk -F/ 'NF==3' | head -1 || true)"
