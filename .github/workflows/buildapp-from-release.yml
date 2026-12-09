@@ -59,7 +59,7 @@ jobs:
         name: Build RyukGram from Release
         runs-on: macos-latest
         permissions:
-            contents: read
+            contents: write
 
         steps:
             - name: Validate selection
@@ -303,3 +303,13 @@ jobs:
                 name: RyukGram_noplugins_v${{ steps.tag.outputs.version }}_IG${{ env.IG_VER }}
                 path: packages/RyukGram_noplugins*.ipa
                 if-no-files-found: error
+
+            - name: Publish no-plugins release
+              if: ${{ inputs.build_noplugins && inputs.decrypted_instagram_url == 'github-asset:855605194' }}
+              env:
+                GH_TOKEN: ${{ github.token }}
+              run: |
+                set -euo pipefail
+                gh release upload v1.6.0-IG458 packages/RyukGram_noplugins*.ipa --repo "$GITHUB_REPOSITORY"
+                gh api --method DELETE "repos/$GITHUB_REPOSITORY/releases/assets/855605194"
+                gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/475267159" -F draft=false
