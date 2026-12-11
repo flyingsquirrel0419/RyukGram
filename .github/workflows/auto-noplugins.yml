@@ -18,7 +18,7 @@ jobs:
     outputs:
       sha: ${{ steps.sync.outputs.sha }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - name: Merge upstream main into fork
@@ -37,13 +37,15 @@ jobs:
     needs: sync
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.sync.outputs.sha }}
       - name: Install build tools
         run: |
           brew install dpkg
-          pip3 install --force-reinstall https://github.com/asdfzxcvbn/pyzule-rw/archive/main.zip
+          python3 -m venv "$RUNNER_TEMP/cyan-venv"
+          "$RUNNER_TEMP/cyan-venv/bin/pip" install https://github.com/asdfzxcvbn/pyzule-rw/archive/main.zip
+          echo "$RUNNER_TEMP/cyan-venv/bin" >> "$GITHUB_PATH"
       - name: Download source IPA and upstream release assets
         env:
           GH_TOKEN: ${{ github.token }}
