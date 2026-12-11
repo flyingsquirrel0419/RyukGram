@@ -1,0 +1,94 @@
+name: Sync upstream and release no-plugins IPA
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 3 * * *'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: auto-noplugins
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.sync.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Merge upstream main into fork
+        id: sync
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git remote add upstream https://github.com/faroukbmiled/RyukGram.git
+          git fetch upstream main
+          git merge --no-edit upstream/main
+          git push origin HEAD:main
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: sync
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.sync.outputs.sha }}
+      - name: Install build tools
+        run: |
+          brew install dpkg
+          pip3 install --force-reinstall https://github.com/asdfzxcvbn/pyzule-rw/archive/main.zip
+      - name: Download source IPA and upstream release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          mkdir -p packages release-assets
+          gh release download instagram-source --repo "$REPO" --pattern '*.ipa' --dir packages
+          mv packages/*.ipa packages/instagram.ipa
+          TAG=$(gh release view --repo faroukbmiled/RyukGram --json tagName -q .tagName)
+          gh release download "$TAG" --repo faroukbmiled/RyukGram --dir release-assets --pattern 'RyukGram_*_rootless.deb' --pattern 'NoPluginsPatch_v*.dylib'
+          echo "UPSTREAM_TAG=$TAG" >> "$GITHUB_ENV"
+          echo "VERSION=${TAG#v}" >> "$GITHUB_ENV"
+      - name: Build no-plugins IPA
+        run: |
+          set -euo pipefail
+          PLIST=$(unzip -Z1 packages/instagram.ipa | awk -F/ 'NF==3 && $1=="Payload" && $2 ~ /\.app$/ && $3=="Info.plist" {print; exit}')
+          [ -n "$PLIST" ]
+          unzip -p packages/instagram.ipa "$PLIST" > packages/Info.plist
+          IG_VER=$(plutil -extract CFBundleShortVersionString raw -o - packages/Info.plist)
+          echo "IG_VER=$IG_VER" >> "$GITHUB_ENV"
+          dpkg-deb -x release-assets/RyukGram_*_rootless.deb extracted
+          DYLIB=$(find extracted -type f -name RyukGram.dylib -print -quit)
+          BUNDLE=$(find extracted -type d -name RyukGram.bundle -print -quit)
+          test -n "$DYLIB" && test -n "$BUNDLE"
+          cp "$DYLIB" packages/RyukGram.dylib
+          cp -R "$BUNDLE" packages/RyukGram.bundle
+          cp release-assets/NoPluginsPatch_v*.dylib packages/NoPluginsPatch.dylib
+          cyan -i packages/instagram.ipa -o packages/patched.ipa -f packages/RyukGram.dylib packages/NoPluginsPatch.dylib packages/RyukGram.bundle -c 9 -m 15.0 -du
+          mkdir unpacked
+          unzip -q packages/patched.ipa -d unpacked
+          APP=$(find unpacked/Payload -maxdepth 1 -type d -name '*.app' -print -quit)
+          test -n "$APP"
+          find "$APP" -type d -name '*.appex' -prune -exec rm -rf {} +
+          (cd unpacked && zip -qr -9 ../output.ipa Payload)
+          mv output.ipa "RyukGram_noplugins_v${VERSION}_IG${IG_VER}.ipa"
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          COMMIT: ${{ needs.sync.outputs.sha }}
+        run: |
+          set -euo pipefail
+          TAG="auto-${UPSTREAM_TAG}-IG${IG_VER}"
+          if ! gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            gh release create "$TAG" --repo "$REPO" --target "$COMMIT" --title "RyukGram ${UPSTREAM_TAG} · Instagram ${IG_VER} · no plugins" --notes "Built from upstream release ${UPSTREAM_TAG} and the Instagram IPA in the instagram-source release. Sign the IPA before installing."
+          fi
+          gh release upload "$TAG" RyukGram_noplugins_*.ipa --repo "$REPO" --clobber
